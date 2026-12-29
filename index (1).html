@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><title>Smart Worker Payout</title>
+<script>window.__payoutLaunchHash=window.location.hash;</script>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{color-scheme:light dark;--bg:var(--tg-theme-bg-color,#101923);--text:var(--tg-theme-text-color,#f4f7fa);--panel:var(--tg-theme-secondary-bg-color,#1b2938);--accent:var(--tg-theme-button-color,#358cee);--accent-text:var(--tg-theme-button-text-color,#fff);--muted:var(--tg-theme-hint-color,#a6b4c3)}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:16px system-ui,sans-serif}main{max-width:480px;margin:auto;padding:24px 18px 32px}h1{margin:0 0 8px;font-size:25px;letter-spacing:-.7px}p{line-height:1.5}.muted{color:var(--muted);font-size:13px}.card{background:var(--panel);padding:18px;border-radius:18px;margin:16px 0}.total{font-size:32px;font-weight:750;letter-spacing:-1px;margin:6px 0}label{display:block;font-weight:650;font-size:14px;margin:14px 0 8px}input,select,button{font:inherit;color:var(--text);border-radius:12px;padding:13px;width:100%;border:1px solid #8192a25c;background:var(--bg)}button{cursor:pointer;font-weight:650}.actions{display:flex;gap:8px}button.primary{background:var(--accent);color:var(--accent-text);border:0;padding:16px}button:disabled{opacity:.48;cursor:not-allowed}.line{display:flex;justify-content:space-between;gap:12px;margin:10px 0;font-size:14px}.error{color:#e55a63;font-size:13px;min-height:22px}.notice{font-size:13px;color:var(--muted)}[hidden]{display:none!important}
+</style></head><body><main>
+<h1>Smart Worker Payout</h1>
+<p class="muted">Enter the actual payment amount. This form does not transfer money.</p>
+<section class="card"><span class="muted">Maximum payable</span><div class="total" id="limit">—</div><div class="muted" id="equiv"></div></section>
+<form id="form">
+<label for="method">Payment method</label><select id="method" required></select>
+<div id="ratebox" hidden><label for="fx">BDT per USDT</label><input id="fx" inputmode="decimal" autocomplete="off" placeholder="133.00"></div>
+<label for="amt" id="amtlabel">Actual amount (BDT)</label><input id="amt" inputmode="decimal" autocomplete="off" placeholder="0.00" required>
+<div class="actions" style="margin-top:10px"><button type="button" id="full">Full</button><button type="button" id="half">Half</button></div>
+<section class="card"><div class="line"><span>Wallet deduction</span><strong id="deduction">—</strong></div><div class="line"><span>Payable remaining</span><strong id="remaining">—</strong></div></section>
+<div class="error" id="error" role="status"></div><button class="primary" id="submit" type="submit">Review payment in Telegram</button>
+</form><p class="notice">After paying outside the bot, attach one screenshot and confirm the transaction reference. Do not make a second transfer if a record fails.</p></main>
+<script>
+(()=>{"use strict";
+const $=s=>document.getElementById(s),tg=window.Telegram?.WebApp;
+/* Telegram can append its own tgWebApp* parameters to the fragment.
+   Read only the payout object; never parse/store Telegram auth data. */
+function parseLaunch(...hashes){
+ const valid=x=>x&&typeof x==="object"&&/^[a-f0-9]{16}$/.test(x.nonce)&&Number.isSafeInteger(x.limit)&&x.limit>0&&x.limit<=1e10&&Number.isSafeInteger(x.fx)&&x.fx>=0&&x.fx<=1e8&&Array.isArray(x.methods)&&x.methods.length>0&&x.methods.length<=3&&x.methods.every(m=>["bkash","nagad","binance"].includes(m));
+ const candidates=[];
+ for(const hash of hashes){
+   if(typeof hash!=="string"||!hash)continue;
+   const raw=hash.replace(/^#/,"");
+   candidates.push(raw,raw.split(/[&?#]/,1)[0]);
+   try{
+     const params=new URLSearchParams(raw);
+     for(const key of ["payout","_path"]){const v=params.get(key);if(v)candidates.push(v);}
+   }catch(_){}
+ }
+ for(const raw of candidates){
+   let value=raw;
+   for(let i=0;i<3;i++){
+     const start=value.indexOf("{"),end=value.indexOf("}",start);
+     if(start>=0&&end>start&&start<10){
+       try{const parsed=JSON.parse(value.slice(start,end+1));if(valid(parsed))return parsed;}catch(_){}
+     }
+     try{const decoded=decodeURIComponent(value);if(decoded===value)break;value=decoded;}catch(_){break;}
+   }
+ }
+ return null;
+}
+const d=parseLaunch(window.__payoutLaunchHash,location.hash);
+if(!d){$("error").textContent="Payment session missing. Close this form and open a fresh Smart Pay session from the bot (updated parser).";$("submit").disabled=true;return;}
+const fmt=n=>(n/100).toFixed(2),parse=s=>/^\d{1,8}(\.\d{1,2})?$/.test(s)?Math.round(Number(s)*100):null;
+const methods={bkash:"bKash",nagad:"Nagad",binance:"Binance USDT"};
+for(const m of d.methods){if(!Object.hasOwn(methods,m))continue;const o=document.createElement("option");o.value=m;o.textContent=methods[m];$("method").append(o);}
+$("limit").textContent="৳"+fmt(d.limit);$("fx").value=d.fx>0?fmt(d.fx):"";
+function compute(){const usdt=$("method").value==="binance",amount=parse($("amt").value.trim()),fx=parse($("fx").value.trim());let value=amount;if(usdt)value=amount&&fx?Math.floor((amount*fx+50)/100):null;
+const valid=Number.isSafeInteger(value)&&value>0&&value<=d.limit&&(!usdt||fx>0&&fx<=1e8)&&Object.hasOwn(methods,$("method").value);
+$("deduction").textContent=valid?"৳"+fmt(value):"—";$("remaining").textContent=valid?"৳"+fmt(d.limit-value):"—";$("error").textContent=$("amt").value&&!valid?"Enter a valid amount within the payable limit.":"";$("submit").disabled=!valid||!tg?.sendData;return valid;}
+function preset(divisor){const max=Math.floor(d.limit/divisor),fx=parse($("fx").value.trim());const amount=$("method").value==="binance"?(fx?Math.floor(max*100/fx):0):max;$("amt").value=fmt(amount);compute();}
+function mode(){const usdt=$("method").value==="binance";$("ratebox").hidden=!usdt;$("amtlabel").textContent=usdt?"Actual USDT amount":"Actual BDT amount";preset(1);}
+$("method").addEventListener("change",mode);$("amt").addEventListener("input",compute);$("fx").addEventListener("input",compute);$("full").addEventListener("click",()=>preset(1));$("half").addEventListener("click",()=>preset(2));
+$("form").addEventListener("submit",e=>{e.preventDefault();if(!compute())return;$("submit").disabled=true;try{tg.sendData(JSON.stringify({nonce:d.nonce,method:$("method").value,amount:$("amt").value.trim(),fx:$("fx").value.trim()}));}catch(err){$("error").textContent="Unable to send. Open from Telegram again.";compute();}});
+if(d.fx>0)$("equiv").textContent="≈ "+fmt(Math.round(d.limit*100/d.fx))+" USDT at saved rate";
+tg?.ready();tg?.expand();mode();if(!tg?.sendData)$("error").textContent="Open using the Telegram keyboard button.";
+})();
+</script></body></html>
